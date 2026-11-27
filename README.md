@@ -20,7 +20,7 @@ An entry for the [Gnome Tavern hackathon](https://dorahacks.io/hackathon/gnome-t
 | Network | Onyx testnet (`onyx-1`) |
 | Status | Live on Onyx since 2026-11-27 (submitted in block 1448819, enabled in block 1448827) |
 | Live pages | [All events](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1) · [Judges' table](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:event/1) (free, open until 2027-02-24) · [Quiz night](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:event/2) · [an admitted ticket](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:ticket/2-1) |
-| Demo video | not recorded yet |
+| Demo video | [youtu.be/eZUCVWMy2w8](https://youtu.be/eZUCVWMy2w8) (1:58, whiteboard, English captions) |
 
 ## Contents
 
