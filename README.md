@@ -18,8 +18,8 @@ An entry for the [Gnome Tavern hackathon](https://dorahacks.io/hackathon/gnome-t
 |---|---|
 | Realm | `gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1` |
 | Network | Onyx testnet (`onyx-1`) |
-| Status | Submitted to Onyx in block 1448819 (2026-11-27); Onyx enables new code after its approver passes it. |
-| Try it | the standing free event "Judges' table": buy a ticket, admit yourself, watch it get stamped |
+| Status | Live on Onyx since 2026-11-27 (submitted in block 1448819, enabled in block 1448827) |
+| Live pages | [All events](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1) · [Judges' table](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:event/1) (free, open until 2027-02-24) · [Quiz night](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:event/2) · [an admitted ticket](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:ticket/2-1) |
 | Demo video | not recorded yet |
 
 ## Contents
@@ -34,6 +34,7 @@ An entry for the [Gnome Tavern hackathon](https://dorahacks.io/hackathon/gnome-t
 - [Tests](#tests)
 - [Limits](#limits)
 - [Prior art](#prior-art)
+- [Deployment on Onyx](#deployment-on-onyx)
 - [Layout](#layout)
 
 ## The problem
@@ -70,7 +71,7 @@ holder    --Refund------------------------------------------------------->   rea
 
 ## Try it
 
-On Onyx, open the realm and the event "Judges' table". It is free and stays open: click **Buy a ticket**, open your ticket from the door list, click **Admit me**, and reload: the ticket is stamped ADMITTED. Your tickets are listed under `:u/<your address>`.
+On Onyx, open the realm and the event ["Judges' table"](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1:event/1). It is free and stays open: click **Buy a ticket**, open your ticket from the door list, click **Admit me**, and reload: the ticket is stamped ADMITTED. Your tickets are listed under `:u/<your address>`.
 
 Locally (needs git, make and Go 1.25.9 or newer):
 
@@ -111,23 +112,22 @@ Bounds: names up to 60 bytes and details up to 280 bytes of printable text; an e
 
 ## Where the storage deposit goes
 
-gno.land locks 100 ugnot per byte of state from whoever sends the transaction that adds it, and pays it back to whoever frees it. Measured with `make smoke` on a local chain running gno v1.8.0-rc.1:
+gno.land locks 100 ugnot per byte of state from whoever sends the transaction that adds it, and pays it back to whoever frees it. Measured on Onyx on 2026-11-27, in the rehearsal described under [Tests](#tests):
 
 | Step | State | Paid by / refunded to |
 |---|---|---|
-| Create an event with a job | +7,952 bytes | the organiser |
-| Buy a ticket | +5,729 to +7,651 bytes | the buyer |
+| Create an event with a Lamplighter job | +10,891 to +10,988 bytes | the organiser |
+| Buy a ticket | +5,731 to +9,707 bytes | the buyer |
 | List on the resale desk | +12 bytes | the seller |
-| Buy from the resale desk | +2,061 bytes | the new holder (who also pays the seller 0.6 GNOT for the ticket's existing deposit) |
+| Buy from the resale desk | +2,055 bytes | the new holder, who also pays the seller 0.6 GNOT for the ticket's existing deposit |
 | Admit at the door | +12 bytes | the holder |
-| Settle, run by the Lamplighter job | +20 bytes | the runner (paid 0.05 GNOT for it) |
-| Refund an unused ticket | −7,642 bytes | back to the holder |
-| Discard a used ticket | −9,718 bytes | back to the holder |
-| Reclaim the job | −5,233 bytes | back to the organiser |
-| Cancel an event with a job | −5,243 bytes | back to the organiser |
+| Settle, run by the Lamplighter bot | +1 byte (100 ugnot) | the runner, paid 0.05 GNOT for it: fee 13,837, net +36,063 ugnot |
+| Refund an unused ticket | −7,627 to −9,692 bytes | back to the holder |
+| Discard a used ticket | −9,706 bytes | back to the holder |
+| Reclaim the job | −7,231 bytes | back to the organiser |
+| Cancel an event with a job | −7,237 bytes | back to the organiser |
 
-The size of a purchase varies with the shape of the realm's trees at that moment.
-So a ticket costs its buyer about 0.6 to 0.8 GNOT of deposit on top of the price, and refunding or discarding the ticket gives it back. The event page says so next to the Buy link.
+So a ticket costs its buyer between 0.57 and 0.97 GNOT of deposit on top of the price, depending on the shape of the realm's trees at that moment; refunding or discarding the ticket gives it back. The event page's Buy link says "about 0.6 GNOT", which is the low end of that range.
 
 ## Use it from your realm
 
@@ -148,6 +148,7 @@ func Claim(cur realm) {
 ## Tests
 
 - **Unit** (`make test`, 11 tests): the whole night (buying, the per-address cap, a capped resale after the listing delay, admissions, two no-shows settled by a Lamplighter job, refunds, discarding, reclaiming), a cancelled event with a ticket still listed, no cancelling once started, a free event, refunds before settling, a manual settle that still lets the job finish, resale rules and holder-only calls, every refusal of `CreateEvent` including invisible names, the callback's caller check, and the pages with paging. Every money test ends by checking that the realm holds exactly the escrow of its live tickets.
+- **On Onyx** (2026-11-27): a rehearsal with four separate accounts (an organiser, two buyers, a resale buyer) and the Lamplighter bot: 45 checks passed. Four tickets bought, one resold through the desk after its minute, two holders admitted at the door, the bot settling the event at its end, two no-shows refunded, a used ticket discarded, the job reclaimed, and a second event cancelled and refunded. 15 refusals were checked by simulation, among them a listing above the cap, buying a listing in its first minute or without the deposit allowance, admitting before the doors open or twice or with someone else's ticket, a refund while the event is on, a stranger cancelling, and a second ticket for one address. One check first failed because a test account ran out of coins before the realm was reached; it passed when repeated.
 - **End to end** (`make smoke`, 45 checks): the same story with real transactions on a local chain, including the refusals a direct call must hit, and the storage measurements above.
 
 ## Limits
@@ -157,13 +158,25 @@ func Claim(cur realm) {
 - **Self check-in.** A holder could admit themselves without being there; that pays the organiser, so it harms nobody but makes `Attended` mean "admitted", not "seen".
 - **A phone wallet at the door.** Admission needs the holder's own transaction.
 - **Time comes from block time.** Doors open and close with the chain's clock.
-- **Not audited.**
+- **The deposit estimate on the page is low.** The Buy link says "about 0.6 GNOT"; on Onyx a purchase locked 0.57 to 0.97 GNOT (see above).
+- **Not audited.** An independent review before deployment found no way to take or strand escrowed money; its other findings are fixed.
 
 ## Prior art
 
 - [`r/gnoland/events`](https://gno.land/r/gnoland/events) lists gno.land's own events, and [Zenao](https://github.com/samouraiworld/zenao) is an event platform from the gno.land community. Admit One is about the ticket and the money: escrow until admitted, a capped resale desk, and refunds that need nobody's permission.
 - POAP and similar attendance badges prove presence after the fact; here the badge is the ticket itself, stamped at the door.
 - Ticketing systems with face-value resale (Twickets, GET Protocol) cap prices off-chain or per platform; here the cap is part of the ticket.
+
+## Deployment on Onyx
+
+Published from `g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx` with [`scripts/deploy-onyx.sh`](scripts/deploy-onyx.sh), which also opened the standing free event:
+
+| | |
+|---|---|
+| Realm | [`gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1`](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1) |
+| Submitted | block 1448819, 2026-11-27 |
+| Enabled by the approver | block 1448827, 2026-11-27 10:29 UTC |
+| Uses | [Lamplighter registry](https://onyx.testnets.gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2), live since 2026-11-24 |
 
 ## Layout
 
