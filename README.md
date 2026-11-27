@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/tickets.png" alt="Three Admit One tickets: valid, for resale, and admitted" width="420">
+  <img src="docs/logo.png" alt="Admit One logo: a ticket with a green admitted stamp" width="180">
 </p>
 
 <h1 align="center">Admit One</h1>
@@ -54,6 +54,10 @@ holder    --Refund------------------------------------------------------->   rea
           if the organiser cancels before the start:
 holder    --Refund------------------------------------------------------->   realm --full price--> holder
 ```
+
+<p align="center">
+  <img src="docs/tickets.png" alt="Three tickets as their pages draw them: valid, for resale, and admitted" width="420">
+</p>
 
 - **A ticket is a GRC721 token** (`gno.land/p/nt/grc721/v0`). Its page draws it as an SVG ticket with a stamp: valid, for resale, admitted, unused, or cancelled. Whoever checks the door looks at the stamp.
 - **Escrow until admitted.** The organiser is paid ticket by ticket, as people walk in. Money for tickets that are not used never passes through the organiser's hands.
