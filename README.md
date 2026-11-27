@@ -18,7 +18,7 @@ An entry for the [Gnome Tavern hackathon](https://dorahacks.io/hackathon/gnome-t
 |---|---|
 | Realm | `gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1` |
 | Network | Onyx testnet (`onyx-1`) |
-| Status | Not deployed yet |
+| Status | Submitted to Onyx in block 1448819 (2026-11-27); Onyx enables new code after its approver passes it. |
 | Try it | the standing free event "Judges' table": buy a ticket, admit yourself, watch it get stamped |
 | Demo video | not recorded yet |
 
