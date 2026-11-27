@@ -1,0 +1,4 @@
+# Toolchain built by `make tools`, the package cache, and throwaway dev-chain keys.
+.tools/
+# The Lamplighter registry, fetched by scripts/deps.sh (it is live on Onyx).
+gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/
