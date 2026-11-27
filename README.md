@@ -163,7 +163,7 @@ func Claim(cur realm) {
 
 ## Prior art
 
-- [`r/gnoland/events`](https://gno.land/r/gnoland/events) lists gno.land's own events, and [Zenao](https://github.com/samouraiworld/zenao) is an event platform from the gno.land community. Admit One is about the ticket and the money: escrow until admitted, a capped resale desk, and refunds that need nobody's permission.
+- [gno.land/events](https://gno.land/events) lists gno.land's own events, and [Zenao](https://github.com/samouraiworld/zenao) is an event platform from the gno.land community. Admit One is about the ticket and the money: escrow until admitted, a capped resale desk, and refunds that need nobody's permission.
 - POAP and similar attendance badges prove presence after the fact; here the badge is the ticket itself, stamped at the door.
 - Ticketing systems with face-value resale (Twickets, GET Protocol) cap prices off-chain or per platform; here the cap is part of the ticket.
 
