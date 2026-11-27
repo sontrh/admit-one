@@ -105,15 +105,18 @@ func TestQuizNight(cur realm, t *testing.T) {
 	uassert.AbortsWithMessage(t, cur, "list at 0 to 1100000 ugnot: face value plus at most 10%", func() { List(cross(cur), s1, 5*gnotU) })
 	List(cross(cur), s1, 1100000)
 	uassert.True(t, strings.Contains(Render("event/1"), "## Resale desk"))
+	uassert.Equal(t, "the listing opens to buyers in 60s", buyListedRefusal(mustTicket(s1), bo, time.Now().Unix()),
+		"a listing cannot be bought in the transaction that posts it")
+	testing.SkipHeights(13)
 
 	testing.SetRealm(testing.NewUserRealm(bo))
 	samBefore := ugnotOf(sam)
-	uassert.Equal(t, "send exactly 1100000 ugnot", payRefusal(chain.Coins{{denom, 1000000}}, 1100000))
-	sending(1100000)
+	uassert.Equal(t, "send exactly 1700000 ugnot", payRefusal(chain.Coins{{denom, 1100000}}, 1100000+ResaleDeposit))
+	sending(1100000 + ResaleDeposit)
 	BuyListed(cross(cur), s1)
 	testing.SetOriginSend(nil)
 	uassert.Equal(t, bo, OwnerOf(s1))
-	uassert.Equal(t, samBefore+1100000, ugnotOf(sam), "the seller is paid the resale price")
+	uassert.Equal(t, samBefore+1100000+ResaleDeposit, ugnotOf(sam), "the seller gets the price and the deposit allowance")
 	checkBooks(t, id)
 
 	// The doors are not open yet.
@@ -291,8 +294,15 @@ func TestResaleRules(cur realm, t *testing.T) {
 	testing.SetOriginSend(nil)
 	uassert.AbortsWithMessage(t, cur, "the ticket is not listed", func() { Unlist(cross(cur), a) })
 	List(cross(cur), a, 250000)
+	uassert.Equal(t, "the listing opens to buyers in 60s", buyListedRefusal(mustTicket(a), bo, time.Now().Unix()))
+	testing.SkipHeights(13)
 	uassert.Equal(t, "this is already your ticket", buyListedRefusal(mustTicket(a), ann, time.Now().Unix()))
-	testing.SetOriginSend(nil)
+	testing.SetRealm(testing.NewUserRealm(bo))
+	uassert.AbortsWithMessage(t, cur, "only the holder can do this", func() { List(cross(cur), a, 0) })
+	uassert.AbortsWithMessage(t, cur, "only the holder can do this", func() { Unlist(cross(cur), a) })
+	uassert.AbortsWithMessage(t, cur, "only the holder can do this", func() { Refund(cross(cur), a) })
+	uassert.AbortsWithMessage(t, cur, "only the holder can do this", func() { Discard(cross(cur), a) })
+	testing.SetRealm(testing.NewUserRealm(ann))
 	Unlist(cross(cur), a)
 
 	testing.SetRealm(testing.NewUserRealm(bo))
@@ -304,10 +314,11 @@ func TestResaleRules(cur realm, t *testing.T) {
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewUserRealm(ann))
 	List(cross(cur), a, 180000)
+	testing.SkipHeights(13)
 	testing.SetRealm(testing.NewUserRealm(bo))
 	uassert.Equal(t, "one address may hold at most 1 tickets for this event", buyListedRefusal(mustTicket(a), bo, time.Now().Unix()))
 	testing.SetRealm(testing.NewUserRealm(kim))
-	sending(180000)
+	sending(180000 + ResaleDeposit)
 	BuyListed(cross(cur), a)
 	testing.SetOriginSend(nil)
 	uassert.Equal(t, kim, OwnerOf(a))
@@ -318,6 +329,7 @@ func TestResaleRules(cur realm, t *testing.T) {
 	// Nothing to resell once it is over.
 	testing.SkipHeights(250)
 	uassert.AbortsWithMessage(t, cur, "the event is over", func() { List(cross(cur), a, 0) })
+	uassert.AbortsWithMessage(t, cur, "the event is over", func() { Admit(cross(cur), a) })
 	testing.SetRealm(testing.NewUserRealm(lighter))
 	Settle(cross(cur), id)
 	checkBooks(t, id)
@@ -332,6 +344,10 @@ func TestCreateRules(cur realm, t *testing.T) {
 	}{
 		{"name must be 1 to 60 bytes of printable text", checkEvent("", "", s, s+600, 0, 1, 1, 0, 0, n)},
 		{"name must be 1 to 60 bytes of printable text", checkEvent("a\nb", "", s, s+600, 0, 1, 1, 0, 0, n)},
+		{"name must be 1 to 60 bytes of printable text", checkEvent("   ", "", s, s+600, 0, 1, 1, 0, 0, n)},
+		{"name must be 1 to 60 bytes of printable text", checkEvent("\u200b", "", s, s+600, 0, 1, 1, 0, 0, n)},
+		{"name must be 1 to 60 bytes of printable text", checkEvent("a\u0085b", "", s, s+600, 0, 1, 1, 0, 0, n)},
+		{"details must be at most 280 bytes of printable text", checkEvent("x", "  ", s, s+600, 0, 1, 1, 0, 0, n)},
 		{"start must be between now and a year from now", checkEvent("x", "", s-1200, s, 0, 1, 1, 0, 0, n)},
 		{"an event lasts 1 minute to 90 days", checkEvent("x", "", s, s+59, 0, 1, 1, 0, 0, n)},
 		{"price must be 0 to 1000000000000 ugnot", checkEvent("x", "", s, s+600, -1, 1, 1, 0, 0, n)},
@@ -358,28 +374,98 @@ func TestSettleJobChecksItsCaller(cur realm, t *testing.T) {
 	uassert.Equal(t, "only the lamplighter registry runs this", err.Error())
 }
 
+// The guards the escrow promise rests on: no cancelling once the event has
+// started, and a cancelled event refunds listed tickets in full too.
+func TestCancelGuards(cur realm, t *testing.T) {
+	start := in(120)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	id := CreateEvent(cross(cur), "Guarded", "", start, start+600, 400000, 5, 2, 0, 0)
+	testing.SetRealm(testing.NewUserRealm(kim))
+	sending(400000)
+	k := Buy(cross(cur), id)
+	testing.SetOriginSend(nil)
+	List(cross(cur), k, 400000)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	Cancel(cross(cur), id)
+	uassert.False(t, strings.Contains(Render("event/"+utoa(id)), "## Resale desk"), "a cancelled event shows no desk")
+	testing.SetRealm(testing.NewUserRealm(kim))
+	kimBefore := ugnotOf(kim)
+	Refund(cross(cur), k)
+	uassert.Equal(t, kimBefore+400000, ugnotOf(kim), "a listed ticket of a cancelled event is refunded in full")
+	checkBooks(t, id)
+
+	start = in(60)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	id2 := CreateEvent(cross(cur), "Started", "", start, start+600, 0, 5, 1, 0, 0)
+	testing.SkipHeights(13)
+	uassert.AbortsWithMessage(t, cur, "an event that has started cannot be cancelled", func() { Cancel(cross(cur), id2) })
+}
+
+// A manual Settle before the runner must not strand the event's job: the job
+// still completes, pays its runner, and leaves the queue.
+func TestManualSettleLetsTheJobFinish(cur realm, t *testing.T) {
+	start := in(60)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	sending(LampFee)
+	id := CreateEvent(cross(cur), "Early bird", "", start, start+60, 0, 5, 1, 0, 0)
+	testing.SetOriginSend(nil)
+	job := JobOf(id)
+
+	testing.SkipHeights(30)
+	testing.SetRealm(testing.NewUserRealm(kim))
+	Settle(cross(cur), id)
+	lighterBefore := ugnotOf(lighter)
+	testing.SetRealm(testing.NewUserRealm(lighter))
+	registry.Exec(cross(cur), job)
+	uassert.Equal(t, lighterBefore+LampFee, ugnotOf(lighter), "the runner is still paid")
+	uassert.True(t, registry.Done(job))
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	Reclaim(cross(cur), id)
+	uassert.False(t, registry.Exists(job))
+}
+
 func TestRenderAndFormatting(cur realm, t *testing.T) {
+	start := in(60)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	id := CreateEvent(cross(cur), "Pages", "", start, start+600, 0, 5, 1, 0, 0)
+	testing.SetRealm(testing.NewUserRealm(kim))
+	k := Buy(cross(cur), id)
+
 	home := Render("")
 	uassert.True(t, strings.Contains(home, "# Admit One"))
 	uassert.True(t, strings.Contains(home, "Create an event"))
 	uassert.True(t, strings.Contains(Render("event/999"), "# Not found"))
 	uassert.True(t, strings.Contains(Render("ticket/9-9"), "# Ticket not found"))
 	uassert.True(t, strings.Contains(Render("ticket/nonsense"), "# Ticket not found"))
-	uassert.True(t, strings.Contains(Render("u/g1nobody"), "None."))
-	uassert.True(t, strings.Contains(Render("ticket/1-1"), "data:image/svg+xml;base64,"))
+	uassert.True(t, strings.Contains(Render("u/g1nobody"), "# Not an address"))
+	uassert.True(t, strings.Contains(Render("u/"+kim.String()), k))
+	uassert.True(t, strings.Contains(Render("ticket/"+k), "data:image/svg+xml;base64,"))
+	uassert.True(t, strings.Contains(Render("event/"+utoa(id)), "storage deposit"), "the buy link says what the deposit is")
+
+	// Older events stay reachable, 20 a page.
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	for events.Size() <= perPage {
+		CreateEvent(cross(cur), "Filler", "", start, start+600, 0, 1, 1, 0, 0)
+	}
+	uassert.True(t, strings.Contains(Render(""), "[older]"))
+	page2 := Render("page/2")
+	uassert.True(t, strings.Contains(page2, "[newer]"))
+	uassert.True(t, strings.Contains(page2, "| 1 | [Quiz night]"), "the first event is on the last page")
+	uassert.True(t, strings.Contains(Render("page/99"), "No events on page 99"))
 
 	uassert.Equal(t, "1.5 GNOT", gnot(1500000))
 	uassert.Equal(t, "0.05 GNOT", gnot(50000))
 	uassert.Equal(t, "2 GNOT", gnot(2000000))
 	uassert.Equal(t, "free", priceLabel(0))
+	uassert.Equal(t, "Refund (gives back its storage deposit)", refundLabel(0))
 	uassert.Equal(t, "10%", bps(1000))
 	uassert.Equal(t, "33.33%", bps(3333))
 	uassert.Equal(t, "2.5%", bps(250))
 	uassert.Equal(t, "a &lt;b&gt; &amp; &quot;c&quot;", xmlEscape(`a <b> & "c"`))
 	uassert.Equal(t, "abc…", clip("abcdef", 4))
-	k, ok := keyOf("12-3")
+	key, ok := keyOf("12-3")
 	uassert.True(t, ok)
-	uassert.Equal(t, "0000000012-00003", k)
+	uassert.Equal(t, "0000000012-00003", key)
 	_, ok = keyOf("12-0")
 	uassert.False(t, ok)
 }

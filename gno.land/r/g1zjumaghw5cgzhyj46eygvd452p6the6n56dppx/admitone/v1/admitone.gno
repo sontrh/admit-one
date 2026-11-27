@@ -9,8 +9,9 @@
 //
 // Tickets cannot be given or transferred. A holder who cannot go lists the
 // ticket on the event's resale desk, at no more than face value plus a capped
-// markup, and the first buyer takes it. A scalper cannot hold seats back for
-// buyers paying on the side, because whoever is fastest gets the listing.
+// markup. A listing opens to buyers a minute after it is posted, and then the
+// first buyer takes it, so handing a seat to a buyer chosen in advance is a
+// race the seller can lose rather than a sure thing.
 //
 // An event can post a one-shot Lamplighter job due at its end, so the no-show
 // fees reach the organiser on time without anyone remembering to call Settle.
@@ -29,6 +30,7 @@ import (
 
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/grc721/v0"
+	"gno.land/p/nt/markdown/sanitize/v0"
 	"gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2"
 )
 
@@ -48,6 +50,16 @@ const (
 	MinLength int64 = 60                 // an event lasts at least a minute
 	MaxLength int64 = 90 * 24 * 60 * 60  // and at most 90 days
 	MaxAhead  int64 = 366 * 24 * 60 * 60 // it starts within a year
+
+	// ResaleDelay is how long a listing waits before anyone can buy it, so that
+	// a seller cannot list and sell to a chosen buyer in one transaction.
+	ResaleDelay int64 = 60
+
+	// ResaleDeposit is what a resale buyer pays the seller on top of the price,
+	// for the storage deposit the ticket already carries: the seller locked it
+	// when buying, and the chain hands it to whoever finally refunds or
+	// discards the ticket, which will be the buyer.
+	ResaleDeposit int64 = 600000
 
 	maxNameLen    = 60
 	maxDetailsLen = 280
@@ -83,6 +95,7 @@ type ticket struct {
 	admittedAt int64 // 0 until the holder is admitted
 	listed     bool
 	listPrice  int64
+	listedAt   int64
 }
 
 var (
@@ -186,6 +199,7 @@ func List(cur realm, ticketID string, price int64) {
 	}
 	t.listed = true
 	t.listPrice = price
+	t.listedAt = time.Now().Unix()
 	chain.Emit("TicketListed", "ticket", t.id, "seller", holder.String(), "price", itoa(price))
 }
 
@@ -197,11 +211,13 @@ func Unlist(cur realm, ticketID string) {
 	}
 	t.listed = false
 	t.listPrice = 0
+	t.listedAt = 0
 	chain.Emit("TicketUnlisted", "ticket", t.id)
 }
 
-// BuyListed buys a ticket from the resale desk. The caller sends exactly the
-// listed price, which goes straight to the seller; the face value stays in
+// BuyListed buys a ticket from the resale desk, once the listing has been up
+// for ResaleDelay seconds. The caller sends exactly the listed price plus
+// ResaleDeposit; both go straight to the seller. The face value stays in
 // escrow with the ticket.
 func BuyListed(cur realm, ticketID string) {
 	runtime.AssertOriginCall()
@@ -211,20 +227,19 @@ func BuyListed(cur realm, ticketID string) {
 	if msg := buyListedRefusal(t, buyer, time.Now().Unix()); msg != "" {
 		panic(msg)
 	}
-	mustPay(t.listPrice)
+	mustPay(t.listPrice + ResaleDeposit)
 	seller := ownerOf(t)
 
 	price := t.listPrice
 	t.listed = false
 	t.listPrice = 0
+	t.listedAt = 0
 	if err := ledger.TransferFrom(seller, seller, buyer, grc721.TokenID(t.id)); err != nil {
 		panic(err)
 	}
 	hold(e, seller, t, -1)
 	hold(e, buyer, t, +1)
-	if price > 0 {
-		send(cur, seller, price)
-	}
+	send(cur, seller, price+ResaleDeposit)
 	chain.Emit("TicketResold", "ticket", t.id, "seller", seller.String(), "buyer", buyer.String(), "price", itoa(price))
 }
 
@@ -249,6 +264,7 @@ func Admit(cur realm, ticketID string) {
 	t.admittedAt = now
 	t.listed = false
 	t.listPrice = 0
+	t.listedAt = 0
 	e.admitted++
 	e.entered++
 	if e.price > 0 {
@@ -300,6 +316,11 @@ func settleJob(cur realm, job uint64) error {
 	if !ok {
 		return errors.New("not a job of this realm")
 	}
+	if e.settled {
+		// Somebody called Settle first. Succeed anyway, so that the job
+		// completes, its runner is paid, and it leaves the queue.
+		return nil
+	}
 	if err := settleable(e); err != nil {
 		return err
 	}
@@ -326,16 +347,16 @@ func Refund(cur realm, ticketID string) {
 	if t.admittedAt != 0 {
 		panic("an admitted ticket has been used")
 	}
-	amount := e.price
+	amount, feeNow := e.price, int64(0)
 	if !e.cancelled {
 		if time.Now().Unix() < e.end {
 			panic("refunds open when the event is cancelled or over")
 		}
 		fee := noShowFee(e)
 		amount -= fee
-		if !e.settled && fee > 0 {
+		if !e.settled {
 			// Settle has not run, so this ticket's fee has not been paid yet.
-			send(cur, e.organiser, fee)
+			feeNow = fee
 		}
 	}
 
@@ -344,6 +365,9 @@ func Refund(cur realm, ticketID string) {
 	tickets.Remove(ticketKey(e.id, t.serial))
 	if err := ledger.Burn(grc721.TokenID(t.id)); err != nil {
 		panic(err)
+	}
+	if feeNow > 0 {
+		send(cur, e.organiser, feeNow)
 	}
 	if amount > 0 {
 		send(cur, holder, amount)
@@ -417,10 +441,11 @@ func Attended(eventID uint64, addr address) bool {
 	return found
 }
 
-// Seats returns how many tickets of an event are held, admitted, and on sale.
-func Seats(eventID uint64) (held, admitted, capacity int) {
+// Seats returns how many tickets of an event are held, how many were admitted
+// at the door, and the capacity.
+func Seats(eventID uint64) (held, entered, capacity int) {
 	e := mustEvent(eventID)
-	return e.live, e.admitted, e.capacity
+	return e.live, e.entered, e.capacity
 }
 
 // InEscrow returns the ugnot this realm holds for an event's tickets.
@@ -503,9 +528,9 @@ func fundRefusal(sent chain.Coins) (withJob bool, msg string) {
 func checkEvent(name, details string, start, end, price int64, capacity, maxPerAddr int,
 	markupBps, noShowBps, now int64) string {
 	switch {
-	case !printable(name, maxNameLen):
+	case !validText(name, maxNameLen):
 		return "name must be 1 to " + strconv.Itoa(maxNameLen) + " bytes of printable text"
-	case details != "" && !printable(details, maxDetailsLen):
+	case details != "" && !validText(details, maxDetailsLen):
 		return "details must be at most " + strconv.Itoa(maxDetailsLen) + " bytes of printable text"
 	case start < now || start > now+MaxAhead:
 		return "start must be between now and a year from now"
@@ -544,6 +569,8 @@ func buyListedRefusal(t *ticket, buyer address, now int64) string {
 	switch {
 	case !t.listed:
 		return "the ticket is not for sale"
+	case now < t.listedAt+ResaleDelay:
+		return "the listing opens to buyers in " + itoa(t.listedAt+ResaleDelay-now) + "s"
 	case buyer == ownerOf(t):
 		return "this is already your ticket"
 	case e.cancelled:
@@ -647,17 +674,18 @@ func ticketKey(eventID uint64, serial int) string {
 	return pad(eventID) + "-" + s
 }
 
-// printable reports whether s is 1 to max bytes of valid, printable text.
-func printable(s string, max int) bool {
+// validText reports whether s is 1 to max bytes of valid, printable text that
+// is not blank once invisible characters are stripped (the registry's rule).
+func validText(s string, max int) bool {
 	if s == "" || len(s) > max || !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			return false
 		}
 	}
-	return true
+	return strings.TrimSpace(sanitize.StripBidiAndZeroWidth(s)) != ""
 }
 
 func pad(id uint64) string {
