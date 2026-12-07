@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end check on a throwaway local chain, with real transactions:
 #
-#   1. a paid event: tickets bought, one resold through the capped desk, two
-#      holders admitted at the door, two no-shows, and a Lamplighter job
-#      settling the event at its end;
+#   1. a paid event: tickets bought, one resold through the capped desk (and a
+#      holder's own script failing to hand one over outside it), two holders
+#      admitted at the door, two no-shows, and a Lamplighter job settling the
+#      event at its end;
 #   2. a free event: an RSVP and an attendance stamp;
 #   3. a cancelled event: its job cancelled and every ticket refunded in full.
 #
@@ -17,7 +18,7 @@ RPC=127.0.0.1:36657
 WEB=127.0.0.1:8899
 NS=g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx
 REG=gno.land/r/$NS/lamplighter/registry/v2
-AO=gno.land/r/$NS/admitone/v1
+AO=gno.land/r/$NS/admitone/v2
 LOG="$(mktemp -t admitone-gnodev.XXXXXX)"
 
 [[ -f "$ROOT/gno.land/r/$NS/lamplighter/registry/v2/registry.gno" ]] || {
@@ -89,6 +90,41 @@ reg() { # reg <key> <func> [flags...]: a call to the registry
 		-gas-fee 20000ugnot -gas-wanted 20000000 -broadcast -chainid dev \
 		-remote "$RPC" -insecure-password-stdin -home "$GNOHOME" "$key" 2>&1 || true
 }
+# around <key> <ticket> <friend>: the holder signs a script of their own (maketx
+# run) that tries to hand a ticket to a friend straight on the GRC721 ledger:
+# first by making a teller that writes out of what Token returns, which is how
+# admitone/v1 could be walked around, then with Token's own TransferFrom.
+around() {
+	local dir
+	dir="$(mktemp -d -t admitone-run.XXXXXX)"
+	cat >"$dir/around.gno" <<GNO
+package main
+
+import (
+	"gno.land/p/nt/grc721/v0"
+	admitone "$AO"
+)
+
+func main(cur realm) {
+	friend := address("$3")
+	var view any = admitone.Token()
+	if maker, ok := view.(interface {
+		RealmTeller(int, realm) grc721.Teller
+	}); ok {
+		if err := maker.RealmTeller(0, cur).TransferFrom(0, cur, cur.Address(), friend, "$2"); err != nil {
+			panic(err)
+		}
+		return
+	}
+	if err := admitone.Token().TransferFrom(0, cur, cur.Address(), friend, "$2"); err != nil {
+		panic("no way around the desk: " + err.Error())
+	}
+}
+GNO
+	echo "" | gnokey maketx run -gas-fee 20000ugnot -gas-wanted 20000000 -broadcast -chainid dev \
+		-remote "$RPC" -insecure-password-stdin -home "$GNOHOME" "$1" "$dir/around.gno" 2>&1 || true
+	rm -rf "$dir"
+}
 q() { gnokey query vm/qeval -data "$1" -remote "$RPC" 2>&1 | sed -n 's/^data: //p'; }
 num() { q "$1" | sed -n 's/^(\(-\{0,1\}[0-9]*\) .*/\1/p'; }
 page() { gnokey query vm/qrender -data "$AO:$1" -remote "$RPC" 2>&1; }
@@ -150,6 +186,8 @@ out="$(tx sam List -args 1-3 -args 1100000)"
 check "sam lists at the cap" "$out" "OK!"
 measure "List on the resale desk" "$out"
 LISTED_AT="$(chain_now)"
+check "refused: a holder's own script handing a ticket to a friend" "$(around sam 1-4 "$KIM")" "no way around the desk: teller is readonly"
+check "the ticket has not moved" "$(q "$AO.OwnerOf(\"1-4\")")" "$SAM"
 check "refused: buying a listing in its first minute" "$(tx bo BuyListed -send 1700000ugnot -args 1-3)" "the listing opens to buyers in"
 check "refused: admitting before the doors open" "$(tx ann Admit -args 1-1)" "doors open at"
 

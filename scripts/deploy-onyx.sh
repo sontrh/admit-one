@@ -30,7 +30,7 @@ NS="$(gnokey list -home "$KEYS" | sed -n "s/.* $KEY .*addr: \(g1[a-z0-9]*\).*/\1
 	exit 1
 }
 REG="gno.land/r/$NS/lamplighter/registry/v2"
-AO="gno.land/r/$NS/admitone/v1"
+AO="gno.land/r/$NS/admitone/v2"
 
 [[ -d "$ROOT/$AO" ]] || {
 	echo "the source tree is not under the namespace of key '$KEY' ($NS)"
@@ -104,7 +104,7 @@ parked)
 	;;
 absent)
 	echo "submitting $AO"
-	tx addpkg -pkgpath "$AO" -pkgdir "$ROOT/gno.land/r/$NS/admitone/v1" -gas-fee 100000ugnot -gas-wanted 100000000
+	tx addpkg -pkgpath "$AO" -pkgdir "$ROOT/gno.land/r/$NS/admitone/v2" -gas-fee 100000ugnot -gas-wanted 100000000
 	echo
 	echo "Submitted, not active yet. Run this script again once the approver has enabled it:"
 	echo "  https://gpas.onyx.testnets.gno.land/?path=$AO"
@@ -129,4 +129,4 @@ fi
 
 echo
 echo "balance now $(balance)"
-echo "Admit One: $WEB/r/$NS/admitone/v1"
+echo "Admit One: $WEB/r/$NS/admitone/v2"

@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"gno.land/p/nt/grc721/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
 	"gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2"
 )
 
 const (
-	selfTestPath = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v1"
+	selfTestPath = "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/admitone/v2"
 	gnotU        = 1000000
 )
 
@@ -333,6 +334,68 @@ func TestResaleRules(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(lighter))
 	Settle(cross(cur), id)
 	checkBooks(t, id)
+}
+
+// A ticket moves only when the resale desk sells it. Token gives no way to
+// write to the ledger, and the ledger refuses a transfer the desk did not
+// start even from a teller that only this realm can make.
+func TestOnlyTheDeskMovesATicket(cur realm, t *testing.T) {
+	start := in(600)
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	id := CreateEvent(cross(cur), "Gig", "", start, start+600, 200000, 5, 3, 0, 0)
+
+	testing.SetRealm(testing.NewUserRealm(ann))
+	sending(200000)
+	a := Buy(cross(cur), id)
+	sending(200000)
+	b := Buy(cross(cur), id)
+	testing.SetOriginSend(nil)
+
+	// What Token returns answers questions and refuses every write. It is not
+	// the grc721 package's own teller, which carries the token inside it.
+	view := Token()
+	uassert.False(t, grc721.IsCanonicalTeller(view))
+	owner, _ := view.OwnerOf(grc721.TokenID(a))
+	uassert.Equal(t, ann, owner)
+	uassert.ErrorIs(t, view.TransferFrom(0, cur, ann, bo, grc721.TokenID(a)), grc721.ErrReadonly)
+	uassert.ErrorIs(t, view.Approve(0, cur, bo, grc721.TokenID(a)), grc721.ErrReadonly)
+	uassert.ErrorIs(t, view.SetApprovalForAll(0, cur, bo, true), grc721.ErrReadonly)
+	uassert.Equal(t, ann, OwnerOf(a))
+	uassert.False(t, view.IsApprovedForAll(ann, bo))
+
+	// The desk itself still sells, and shuts behind each sale.
+	List(cross(cur), b, 200000)
+	testing.SkipHeights(13)
+	testing.SetRealm(testing.NewUserRealm(bo))
+	sending(200000 + ResaleDeposit)
+	BuyListed(cross(cur), b)
+	testing.SetOriginSend(nil)
+	uassert.Equal(t, bo, OwnerOf(b))
+	uassert.Equal(t, 1, held(mustEvent(id), bo), "the holder index follows the sale")
+	uassert.Equal(t, 1, held(mustEvent(id), ann))
+	uassert.False(t, atDesk)
+	checkBooks(t, id)
+
+	// The ledger, asked directly, on an event of its own. The ledger writes a
+	// move before it asks deskOnly, whose answer is a panic. On chain that
+	// panic ends the transaction and the move is undone with it. This test
+	// catches the panic to read it, so here the moves stand: the two tickets
+	// below end up out of step with the holder index, and nothing more is
+	// done with them.
+	testing.SetRealm(testing.NewUserRealm(organiser))
+	spare := CreateEvent(cross(cur), "Spare", "", start, start+600, 0, 5, 3, 0, 0)
+	testing.SetRealm(testing.NewUserRealm(ann))
+	x := Buy(cross(cur), spare)
+	y := Buy(cross(cur), spare)
+
+	const refused = "tickets change hands only at the resale desk"
+	uassert.PanicsWithMessage(t, cur, refused, func() {
+		ledger.TransferFrom(ann, ann, kim, grc721.TokenID(x))
+	}, "as the holder")
+	uassert.NoError(t, ledger.Approve(ann, kim, grc721.TokenID(y)))
+	uassert.PanicsWithMessage(t, cur, refused, func() {
+		ledger.ImpersonateTeller(kim).TransferFrom(0, cur, ann, kim, grc721.TokenID(y))
+	}, "as someone the holder approved")
 }
 
 func TestCreateRules(cur realm, t *testing.T) {

@@ -11,7 +11,8 @@
 // ticket on the event's resale desk, at no more than face value plus a capped
 // markup. A listing opens to buyers a minute after it is posted, and then the
 // first buyer takes it, so handing a seat to a buyer chosen in advance is a
-// race the seller can lose rather than a sure thing.
+// race the seller can lose rather than a sure thing. The ticket ledger holds
+// this itself: it refuses every transfer the desk did not start (ledger.gno).
 //
 // An event can post a one-shot Lamplighter job due at its end, so the no-show
 // fees reach the organiser on time without anyone remembering to call Settle.
@@ -115,6 +116,7 @@ var (
 func init(cur realm) {
 	selfPath = cur.PkgPath()
 	nft, ledger = grc721.NewToken("Admit One tickets", "ADMIT", 0, cur)
+	ledger.RegisterExtension(deskOnly{})
 }
 
 // CreateEvent puts an event on sale and returns its id. The caller is the
@@ -234,9 +236,7 @@ func BuyListed(cur realm, ticketID string) {
 	t.listed = false
 	t.listPrice = 0
 	t.listedAt = 0
-	if err := ledger.TransferFrom(seller, seller, buyer, grc721.TokenID(t.id)); err != nil {
-		panic(err)
-	}
+	handOver(t, seller, buyer)
 	hold(e, seller, t, -1)
 	hold(e, buyer, t, +1)
 	send(cur, seller, price+ResaleDeposit)
@@ -421,7 +421,7 @@ func Reclaim(cur realm, eventID uint64) {
 // ---- queries ---------------------------------------------------------------
 
 // Token is a read-only view of the ticket ledger (GRC721).
-func Token() grc721.Teller { return nft.ReadonlyTeller() }
+func Token() grc721.Teller { return readOnly{} }
 
 // OwnerOf returns the holder of a ticket.
 func OwnerOf(ticketID string) address { return ownerOf(mustTicket(ticketID)) }

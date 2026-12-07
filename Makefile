@@ -7,7 +7,7 @@ GO ?= go
 
 # Address namespace the realm is published under.
 NS := g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx
-REALM := gno.land/r/$(NS)/admitone/v1
+REALM := gno.land/r/$(NS)/admitone/v2
 REGISTRY := gno.land/r/$(NS)/lamplighter/registry/v2
 
 # Build gno, gnokey and gnodev at the version the Onyx testnet runs, into
